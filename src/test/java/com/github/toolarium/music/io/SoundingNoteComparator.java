@@ -16,6 +16,7 @@ import com.github.toolarium.music.model.measure.ITranspose;
 import com.github.toolarium.music.model.note.INote;
 import com.github.toolarium.music.model.note.IPitch;
 import com.github.toolarium.music.model.note.ITie;
+import com.github.toolarium.music.model.note.IUnpitched;
 import com.github.toolarium.music.model.score.IScore;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -174,6 +175,7 @@ public final class SoundingNoteComparator {
      * @return the sounding notes per part
      */
     public List<List<SoundingNote>> readConverted(IScore score) {
+        Fraction[] endsQN = precomputeEnds(score);
         List<List<SoundingNote>> result = new ArrayList<>();
         for (IPart part : score.getParts()) {
             List<SoundingNote> notes = new ArrayList<>();
@@ -181,7 +183,8 @@ public final class SoundingNoteComparator {
             int divisions = 1;
             int transpose = 0;
             Fraction measureStart = Fraction.ZERO;
-            for (IMeasure measure : part.getMeasures()) {
+            for (int m = 0; m < part.getMeasures().size(); m++) {
+                IMeasure measure = part.getMeasures().get(m);
                 for (IAttributes attributes : nonNull(measure.getAttributes())) {
                     if (attributes.getDivisions() != null) {
                         divisions = attributes.getDivisions();
@@ -194,6 +197,7 @@ public final class SoundingNoteComparator {
                 int position = 0;
                 int lastOnset = 0;
                 int maximum = 0;
+                int maximumSounding = 0;
                 for (IMusicDataElement element : measure.getMusicData()) {
                     if (element instanceof IBackup) {
                         position -= intValue(((IBackup) element).getDuration());
@@ -216,9 +220,14 @@ public final class SoundingNoteComparator {
                     }
                     lastOnset = onset;
                     maximum = Math.max(maximum, position);
+                    boolean isPaddingRest = note.getRest() != null && "no".equals(note.getPrintObject());
+                    if (!isPaddingRest) {
+                        maximumSounding = Math.max(maximumSounding, position);
+                    }
 
                     IPitch pitch = note.getPitch();
-                    if (pitch != null && note.getRest() == null) {
+                    IUnpitched unpitched = note.getUnpitched();
+                    if (note.getRest() == null && pitch != null) {
                         double alter = 0;
                         if (pitch.getAlter() != null) {
                             alter = pitch.getAlter();
@@ -234,9 +243,44 @@ public final class SoundingNoteComparator {
                         addNote(notes, openTies, new SoundingNote(measureStart.add(Fraction.of(onset, divisions)),
                                 midi(pitch.getStep(), alter, pitch.getOctave()) + transpose, Fraction.of(note.getDuration(), divisions), staff),
                                 ties.contains(STOP), ties.contains(START));
+                    } else if (note.getRest() == null && unpitched != null
+                            && unpitched.getDisplayStep() != null && unpitched.getDisplayOctave() != null) {
+                        int staff = 1;
+                        if (note.getStaff() != null) {
+                            staff = note.getStaff();
+                        }
+                        List<String> ties = new ArrayList<>();
+                        for (ITie tie : nonNull(note.getTies())) {
+                            ties.add(tie.getType());
+                        }
+                        addNote(notes, openTies, new SoundingNote(measureStart.add(Fraction.of(onset, divisions)),
+                                midi(unpitched.getDisplayStep(), 0, unpitched.getDisplayOctave()),
+                                Fraction.of(note.getDuration(), divisions), staff), ties.contains(STOP), ties.contains(START));
                     }
                 }
-                measureStart = measureStart.add(Fraction.of(maximum, divisions));
+                boolean isImplicit = "yes".equals(measure.getImplicit());
+                if (m >= endsQN.length) {
+                    if (maximumSounding > 0) {
+                        measureStart = measureStart.add(Fraction.of(maximumSounding, divisions));
+                    } else if (maximum > 0) {
+                        measureStart = measureStart.add(Fraction.of(maximum, divisions));
+                    }
+                } else if (isImplicit) {
+                    // Use max(sounding advance, endsQN[m]) so that an implicit measure advances
+                    // consistently with a non-implicit measure when other parts fill it completely.
+                    // This prevents the implicit flag added by ScoreBuilder (content < nominal)
+                    // from causing an onset shift relative to scores that were not marked implicit.
+                    Fraction soundingAdvance;
+                    if (maximumSounding > 0) {
+                        soundingAdvance = Fraction.of(maximumSounding, divisions);
+                    } else {
+                        soundingAdvance = Fraction.of(maximum, divisions);
+                    }
+                    measureStart = measureStart.add(soundingAdvance.max(endsQN[m]));
+                } else {
+                    Fraction advance = Fraction.of(maximum, divisions).max(endsQN[m]);
+                    measureStart = measureStart.add(advance);
+                }
             }
             result.add(notes);
         }
@@ -257,7 +301,7 @@ public final class SoundingNoteComparator {
         String key = note.getStaff() + ":" + note.getMidi();
         SoundingNote target = note;
         SoundingNote open = openTies.remove(key);
-        if (tieStop && open != null && open.getEnd().equals(note.getOnset())) {
+        if (open != null && near(open.getEnd(), note.getOnset())) {
             open.extend(note.getLength());
             target = open;
         } else {
@@ -610,6 +654,60 @@ public final class SoundingNoteComparator {
             return Collections.emptyList();
         }
         return new ArrayList<>(list);
+    }
+
+
+    /**
+     * Pre-computes the maximum content length per measure across all parts of a score. Each entry
+     * is the maximum time reached by notes and forward elements across all parts, in quarter notes.
+     * This matches the measure length that writers use when filling gaps, so that readConverted
+     * advances consistently whether the source had an incomplete measure or was gap-filled.
+     *
+     * @param score the score
+     * @return the per-measure maximum in quarter notes (zero for empty measures)
+     */
+    private Fraction[] precomputeEnds(IScore score) {
+        int measureCount = 0;
+        for (IPart part : score.getParts()) {
+            measureCount = Math.max(measureCount, part.getMeasures().size());
+        }
+        Fraction[] ends = new Fraction[measureCount];
+        for (int i = 0; i < ends.length; i++) {
+            ends[i] = Fraction.ZERO;
+        }
+        for (IPart part : score.getParts()) {
+            int divisions = 1;
+            for (int m = 0; m < part.getMeasures().size(); m++) {
+                IMeasure measure = part.getMeasures().get(m);
+                for (IAttributes attributes : nonNull(measure.getAttributes())) {
+                    if (attributes.getDivisions() != null) {
+                        divisions = attributes.getDivisions();
+                    }
+                }
+                int position = 0;
+                int maximum = 0;
+                for (IMusicDataElement element : measure.getMusicData()) {
+                    if (element instanceof IBackup) {
+                        position -= intValue(((IBackup) element).getDuration());
+                    } else if (element instanceof IForward) {
+                        position += intValue(((IForward) element).getDuration());
+                        maximum = Math.max(maximum, position);
+                    } else if (element instanceof INote) {
+                        INote note = (INote) element;
+                        if (note.getGrace() == null) {
+                            if (note.getChord() == null) {
+                                position += intValue(note.getDuration());
+                            }
+                            maximum = Math.max(maximum, position);
+                        }
+                    }
+                }
+                if (maximum > 0) {
+                    ends[m] = ends[m].max(Fraction.of(maximum, divisions));
+                }
+            }
+        }
+        return ends;
     }
 
 

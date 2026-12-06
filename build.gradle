@@ -114,7 +114,7 @@ tasks.register("integrationTest", Test) {
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
-    maxHeapSize = "4g"
+    maxHeapSize = "2g"
     jvmArgs '-XX:+UseG1GC'
     systemProperty "toolarium.music.integrationTest", "true"
     if (project.hasProperty("testThreads")) {

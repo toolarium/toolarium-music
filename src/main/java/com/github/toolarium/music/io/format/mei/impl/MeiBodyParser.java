@@ -82,6 +82,7 @@ final class MeiBodyParser {
     private boolean meterChanged;
     private String ending;
     private boolean repeatStartNext;
+    private int pulsesPerQuarterNote;
 
 
     /**
@@ -238,6 +239,10 @@ final class MeiBodyParser {
      * @param scoreDef the scoreDef element
      */
     private void readScoreDef(Element scoreDef) {
+        int ppqValue = intValue(xml.attr(scoreDef, "ppq"), 0);
+        if (ppqValue > 0) {
+            pulsesPerQuarterNote = ppqValue;
+        }
         readMeter(scoreDef);
         Integer fifths = keyOf(scoreDef);
         if (fifths != null) {
@@ -904,7 +909,18 @@ final class MeiBodyParser {
         }
         event.setType(converter.typeOf(dur));
         event.setDots(dots);
-        event.setDuration(converter.dotted(base, dots).multiply(ratio));
+        Fraction duration = converter.dotted(base, dots).multiply(ratio);
+        String durPpqStr = xml.attr(element, "dur.ppq");
+        if (durPpqStr == null && "chord".equals(xml.name(parent))) {
+            durPpqStr = xml.attr(parent, "dur.ppq");
+        }
+        if (durPpqStr != null && pulsesPerQuarterNote > 0) {
+            long gesturalDuration = intValue(durPpqStr, 0);
+            if (gesturalDuration > 0) {
+                duration = Fraction.of(gesturalDuration, 4L * pulsesPerQuarterNote).multiply(ratio);
+            }
+        }
+        event.setDuration(duration);
         String graceType = firstNonNull(xml.attr(element, "grace"), grace);
         if (graceType != null) {
             event.setGrace(true);

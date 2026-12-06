@@ -20,7 +20,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -34,8 +33,9 @@ import org.junit.jupiter.api.Test;
  */
 public class AbcWriterTest {
     private static final Path SAMPLES = TestResourceUtil.getInstance().getSamplesDir();
-    private static final Path DISNEY = SAMPLES.resolve(TestResourceUtil.PROTECTED_SUBDIR).resolve("quintet").resolve("filmmusic")
-            .resolve("Disney Love Medley").resolve("Disney Love Medley.musx");
+
+    /** Closing XML tag shared by all inline MusicXML fragments. */
+    private static final String END_MEASURE = "</measure>";
 
     /**
      * Samples with ties that ABC cannot express: Goldberg ties C sharp to D flat (an enharmonic tie), Reunion ties a
@@ -129,25 +129,198 @@ public class AbcWriterTest {
 
 
     /**
-     * Writes the Disney Love Medley (Finale source, protected sample of the integration tests) as ABC: it reads back
-     * with the same parts and sounding notes.
+     * Tests that a cross-barline tie survives the ABC round trip: a note tied across a barline must
+     * merge back into one sounding note with the combined length.
      *
      * @throws IOException if reading or writing fails
      */
     @Test
-    void testWriteDisneyLoveMedley() throws IOException {
-        TestResourceUtil.getInstance().assumeSamples(TestResourceUtil.getInstance().isIntegrationTest() && Files.exists(DISNEY),
-                "Disney Love Medley is a protected sample of the integration tests.");
-        IScore original = MusicFileFactory.getInstance().read(DISNEY);
-        byte[] tune = write(original);
-        String text = new String(tune, StandardCharsets.UTF_8);
-        assertTrue(text.contains("T:Disney Love Medley"));
-        assertTrue(text.contains("name=\"Horn in F\" clef=treble transpose=-7"));
+    void testCrossBarlineTie() throws IOException {
+        // Single voice: c2 d2 e2 A- | A8 (A is tied from last 1/8 of bar 1 to full bar 2)
+        String source = "X:1\nT:Tie\nM:4/4\nL:1/8\nK:C\nV:V1\nK:C\nV:V1\nc2 d2 e2 A- | A8 |]\n";
+        IScore original = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(source.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.ABC);
+        String written = new String(write(original), StandardCharsets.UTF_8);
+        assertTrue(written.contains("A-"), "tie marker missing in: " + written);
+        IScore readBack = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(written.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.ABC);
+        SoundingNoteComparator comparator = SoundingNoteComparator.getInstance();
+        assertNull(comparator.compare("crossBarlineTie",
+                comparator.readConverted(original), comparator.readConverted(readBack)));
+    }
 
-        IScore readBack = MusicFileFactory.getInstance().read(new ByteArrayInputStream(tune), MusicFileFormat.ABC);
+
+    /**
+     * Tests that a cross-barline tie from MusicXML survives the ABC round trip: a note split across a
+     * barline in MusicXML reads back as one merged sounding note after ABC write and read.
+     *
+     * @throws IOException if reading or writing fails
+     */
+    @Test
+    void testCrossBarlineTieFromMusicXml() throws IOException {
+        // 2/4 measure: C4 half | rest dotted-quarter + A4 eighth tied | A4 half continued
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<score-partwise version=\"4.0\">"
+                + "<part-list><score-part id=\"P1\"><part-name>Part</part-name></score-part></part-list>"
+                + "<part id=\"P1\">"
+                + "<measure number=\"1\">"
+                + "<attributes><divisions>4</divisions>"
+                + "<time><beats>2</beats><beat-type>4</beat-type></time>"
+                + "<clef><sign>G</sign><line>2</line></clef></attributes>"
+                + "<note><pitch><step>C</step><octave>5</octave></pitch>"
+                + "<duration>8</duration><type>half</type></note>"
+                + END_MEASURE
+                + "<measure number=\"2\">"
+                + "<note><rest/><duration>6</duration><type>quarter</type>"
+                + "<dot/></note>"
+                + "<note><pitch><step>A</step><octave>4</octave></pitch>"
+                + "<duration>2</duration><type>eighth</type>"
+                + "<tie type=\"start\"/>"
+                + "<notations><tied type=\"start\"/></notations></note>"
+                + END_MEASURE
+                + "<measure number=\"3\">"
+                + "<note><pitch><step>A</step><octave>4</octave></pitch>"
+                + "<duration>8</duration><type>half</type>"
+                + "<tie type=\"stop\"/>"
+                + "<notations><tied type=\"stop\"/></notations></note>"
+                + END_MEASURE
+                + "</part></score-partwise>";
+        IScore original = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.MUSIC_XML);
+        String written = new String(write(original), StandardCharsets.UTF_8);
+        assertTrue(written.contains("A-"), "tie marker missing in: " + written);
+        IScore readBack = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(written.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.ABC);
+        SoundingNoteComparator comparator = SoundingNoteComparator.getInstance();
+        assertNull(comparator.compare("crossBarlineTieFromMusicXml",
+                comparator.readConverted(original), comparator.readConverted(readBack)));
+    }
+
+
+    /**
+     * Tests that cross-barline ties with accidentals (sharp, flat) survive the ABC round trip.
+     *
+     * @throws IOException if reading or writing fails
+     */
+    @Test
+    void testCrossBarlineTieWithAccidentals() throws IOException {
+        SoundingNoteComparator comparator = SoundingNoteComparator.getInstance();
+        // Sharp: c2 d2 e2 ^A- | ^A2 z6 (A# tied from last 1/8 of bar 1 to first 1/4 of bar 2)
+        String sharp = "X:1\nT:Sharp\nM:4/4\nL:1/8\nK:C\nV:V1\nK:C\nV:V1\nc2 d2 e2 ^A- | ^A2 z6 |]\n";
+        IScore sharpScore = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(sharp.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.ABC);
+        String sharpWritten = new String(write(sharpScore), StandardCharsets.UTF_8);
+        IScore sharpReadBack = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(sharpWritten.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.ABC);
+        assertNull(comparator.compare("crossBarlineTieSharp",
+                comparator.readConverted(sharpScore), comparator.readConverted(sharpReadBack)),
+                "sharp round-trip failed; written: " + sharpWritten);
+
+        // Flat: c2 d2 e2 _B- | _B2 z6 (Bb tied from last 1/8 of bar 1 to first 1/4 of bar 2)
+        String flat = "X:1\nT:Flat\nM:4/4\nL:1/8\nK:C\nV:V1\nK:C\nV:V1\nc2 d2 e2 _B- | _B2 z6 |]\n";
+        IScore flatScore = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(flat.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.ABC);
+        String flatWritten = new String(write(flatScore), StandardCharsets.UTF_8);
+        IScore flatReadBack = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(flatWritten.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.ABC);
+        assertNull(comparator.compare("crossBarlineTieFlat",
+                comparator.readConverted(flatScore), comparator.readConverted(flatReadBack)),
+                "flat round-trip failed; written: " + flatWritten);
+
+        // Bb spanning full 2/4 measure (matches Il_Mio_Bel_Paradiso pattern)
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<score-partwise version=\"4.0\">"
+                + "<part-list><score-part id=\"P1\"><part-name>Part</part-name></score-part></part-list>"
+                + "<part id=\"P1\">"
+                + "<measure number=\"1\"><attributes><divisions>4</divisions>"
+                + "<time><beats>2</beats><beat-type>4</beat-type></time>"
+                + "<clef><sign>G</sign><line>2</line></clef></attributes>"
+                + "<note><pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch>"
+                + "<duration>8</duration><type>half</type>"
+                + "<tie type=\"start\"/><notations><tied type=\"start\"/></notations></note>"
+                + END_MEASURE
+                + "<measure number=\"2\">"
+                + "<note><pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch>"
+                + "<duration>8</duration><type>half</type>"
+                + "<tie type=\"stop\"/><notations><tied type=\"stop\"/></notations></note>"
+                + END_MEASURE
+                + "</part></score-partwise>";
+        IScore bbScore = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.MUSIC_XML);
+        String bbWritten = new String(write(bbScore), StandardCharsets.UTF_8);
+        IScore bbReadBack = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(bbWritten.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.ABC);
+        assertNull(comparator.compare("crossBarlineTieBb",
+                comparator.readConverted(bbScore), comparator.readConverted(bbReadBack)),
+                "Bb round-trip failed; written: " + bbWritten);
+    }
+
+
+    /**
+     * Tests that a multi-part score with a pickup bar round-trips correctly: the pickup advance must be
+     * the actual content, not the full measure length, so that all subsequent notes stay in sync.
+     *
+     * @throws IOException if reading or writing fails
+     */
+    @Test
+    void testPickupBarMultiPart() throws IOException {
+        // 3/4 with a 1-beat pickup: Part1 and Part2 both start with a single quarter pickup,
+        // then 2 full 3/4 measures.
+        String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<score-partwise version=\"4.0\">"
+                + "<part-list>"
+                + "<score-part id=\"P1\"><part-name>Part1</part-name></score-part>"
+                + "<score-part id=\"P2\"><part-name>Part2</part-name></score-part>"
+                + "</part-list>"
+                + "<part id=\"P1\">"
+                + "<measure number=\"0\" implicit=\"yes\">"
+                + "<attributes><divisions>4</divisions>"
+                + "<time><beats>3</beats><beat-type>4</beat-type></time>"
+                + "<clef><sign>G</sign><line>2</line></clef></attributes>"
+                + "<note><pitch><step>C</step><octave>5</octave></pitch>"
+                + "<duration>4</duration><type>quarter</type></note>"
+                + END_MEASURE
+                + "<measure number=\"1\">"
+                + "<note><pitch><step>D</step><octave>5</octave></pitch>"
+                + "<duration>4</duration><type>quarter</type></note>"
+                + "<note><pitch><step>E</step><octave>5</octave></pitch>"
+                + "<duration>4</duration><type>quarter</type></note>"
+                + "<note><pitch><step>F</step><octave>5</octave></pitch>"
+                + "<duration>4</duration><type>quarter</type></note>"
+                + END_MEASURE
+                + "<measure number=\"2\">"
+                + "<note><pitch><step>G</step><octave>5</octave></pitch>"
+                + "<duration>12</duration><type>dotted-half</type></note>"
+                + END_MEASURE
+                + "</part>"
+                + "<part id=\"P2\">"
+                + "<measure number=\"0\" implicit=\"yes\">"
+                + "<attributes><divisions>4</divisions>"
+                + "<time><beats>3</beats><beat-type>4</beat-type></time>"
+                + "<clef><sign>F</sign><line>4</line></clef></attributes>"
+                + "<note><pitch><step>A</step><octave>3</octave></pitch>"
+                + "<duration>4</duration><type>quarter</type></note>"
+                + END_MEASURE
+                + "<measure number=\"1\">"
+                + "<note><pitch><step>B</step><octave>3</octave></pitch>"
+                + "<duration>12</duration><type>dotted-half</type></note>"
+                + END_MEASURE
+                + "<measure number=\"2\">"
+                + "<note><pitch><step>C</step><octave>4</octave></pitch>"
+                + "<duration>12</duration><type>dotted-half</type></note>"
+                + END_MEASURE
+                + "</part>"
+                + "</score-partwise>";
+        IScore original = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.MUSIC_XML);
+        String written = new String(write(original), StandardCharsets.UTF_8);
+        IScore readBack = MusicFileFactory.getInstance().read(
+                new ByteArrayInputStream(written.getBytes(StandardCharsets.UTF_8)), MusicFileFormat.ABC);
         assertEquals(original.getParts().size(), readBack.getParts().size());
         SoundingNoteComparator comparator = SoundingNoteComparator.getInstance();
-        assertNull(comparator.compare("Disney Love Medley", comparator.readConverted(original), comparator.readConverted(readBack)));
+        assertNull(comparator.compare("pickupBarMultiPart",
+                comparator.readConverted(original), comparator.readConverted(readBack)),
+                "pickup bar round-trip failed; written: " + written);
     }
 
 

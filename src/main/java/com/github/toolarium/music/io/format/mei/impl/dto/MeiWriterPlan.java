@@ -19,6 +19,7 @@ import java.util.Objects;
 public class MeiWriterPlan {
     private final List<MeiWriterStaff> staves = new ArrayList<>();
     private final List<MeiWriterMeasure> measures = new ArrayList<>();
+    private int pulsesPerQuarterNote = 1;
 
 
     /**
@@ -50,13 +51,35 @@ public class MeiWriterPlan {
 
 
     /**
+     * Gets the pulses per quarter note: the least common multiple of all parts' MusicXML divisions.
+     * Used to write the MEI {@code ppq} attribute on the {@code scoreDef} element and the {@code dur.ppq}
+     * attribute on notes whose sounding duration cannot be expressed as a standard notation type.
+     *
+     * @return the pulses per quarter note
+     */
+    public int getPulsesPerQuarterNote() {
+        return pulsesPerQuarterNote;
+    }
+
+
+    /**
+     * Sets the pulses per quarter note.
+     *
+     * @param pulsesPerQuarterNote the pulses per quarter note
+     */
+    public void setPulsesPerQuarterNote(int pulsesPerQuarterNote) {
+        this.pulsesPerQuarterNote = pulsesPerQuarterNote;
+    }
+
+
+    /**
      * Calculates the hash code of all fields.
      *
      * @return the hash code
      */
     @Override
     public int hashCode() {
-        return Objects.hash(staves, measures);
+        return Objects.hash(staves, measures, pulsesPerQuarterNote);
     }
 
 
@@ -75,7 +98,7 @@ public class MeiWriterPlan {
             return false;
         }
         MeiWriterPlan other = (MeiWriterPlan) obj;
-        return Objects.equals(staves, other.staves) && Objects.equals(measures, other.measures);
+        return pulsesPerQuarterNote == other.pulsesPerQuarterNote && Objects.equals(staves, other.staves) && Objects.equals(measures, other.measures);
     }
 
 
@@ -86,6 +109,6 @@ public class MeiWriterPlan {
      */
     @Override
     public String toString() {
-        return "MeiWriterPlan [staves=" + staves + ", measures=" + measures.size() + "]";
+        return "MeiWriterPlan [staves=" + staves + ", measures=" + measures.size() + ", pulsesPerQuarterNote=" + pulsesPerQuarterNote + "]";
     }
 }

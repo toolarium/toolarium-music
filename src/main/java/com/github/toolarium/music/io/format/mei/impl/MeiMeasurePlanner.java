@@ -403,6 +403,7 @@ public final class MeiMeasurePlanner {
         MeiWriterMeasure target = context.plan.getMeasures().get(m);
         if (attributes.getDivisions() != null && attributes.getDivisions() > 0) {
             state.divisions = attributes.getDivisions();
+            context.plan.setPulsesPerQuarterNote(leastCommonMultiple(context.plan.getPulsesPerQuarterNote(), state.divisions));
         }
         if (state.partIndex == 0) {
             for (ITime time : nonNull(attributes.getTimes())) {
@@ -912,6 +913,25 @@ public final class MeiMeasurePlanner {
             return defaultValue;
         }
         return value;
+    }
+
+
+    /**
+     * Returns the least common multiple of two positive integers.
+     *
+     * @param a the first value
+     * @param b the second value
+     * @return the least common multiple
+     */
+    private int leastCommonMultiple(int a, int b) {
+        int x = a;
+        int y = b;
+        while (y != 0) {
+            int remainder = x % y;
+            x = y;
+            y = remainder;
+        }
+        return a / x * b;
     }
 
 

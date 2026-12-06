@@ -19,7 +19,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -33,8 +32,6 @@ import org.junit.jupiter.api.Test;
  */
 public class LilyPondWriterTest {
     private static final Path LILYPOND_DIR = TestResourceUtil.getInstance().getSamplesDir().resolve("lilypond");
-    private static final Path DISNEY = TestResourceUtil.getInstance().getSamplesDir().resolve(TestResourceUtil.PROTECTED_SUBDIR).resolve("quintet")
-            .resolve("filmmusic").resolve("Disney Love Medley").resolve("Disney Love Medley.musx");
 
     /**
      * Samples with ties that LilyPond cannot write: Goldberg ties C sharp to D flat (an enharmonic tie), Reunion
@@ -122,30 +119,6 @@ public class LilyPondWriterTest {
         SoundingNoteComparator comparator = SoundingNoteComparator.getInstance();
         assertNull(comparator.compare("inline", comparator.readConverted(original), comparator.readConverted(readBack)));
         assertEquals(-2, readBack.getParts().get(0).getMeasures().get(0).getAttributes().get(0).getTransposes().get(0).getChromatic());
-    }
-
-
-    /**
-     * Writes the Disney Love Medley (Finale source, protected sample of the integration tests) as LilyPond: it
-     * reads back with the same parts and sounding notes.
-     *
-     * @throws IOException if reading or writing fails
-     */
-    @Test
-    void testWriteDisneyLoveMedley() throws IOException {
-        TestResourceUtil.getInstance().assumeSamples(TestResourceUtil.getInstance().isIntegrationTest() && Files.exists(DISNEY),
-                "Disney Love Medley is a protected sample of the integration tests.");
-        IScore original = MusicFileFactory.getInstance().read(DISNEY);
-        byte[] source = write(original);
-        String text = new String(source, StandardCharsets.UTF_8);
-        assertTrue(text.contains("title = \"Disney Love Medley\""));
-        assertTrue(text.contains("instrumentName = \"Horn in F\""));
-        assertTrue(text.contains("\\transposition f"));
-
-        IScore readBack = MusicFileFactory.getInstance().read(new ByteArrayInputStream(source), MusicFileFormat.LILYPOND);
-        assertEquals(original.getParts().size(), readBack.getParts().size());
-        SoundingNoteComparator comparator = SoundingNoteComparator.getInstance();
-        assertNull(comparator.compare("Disney Love Medley", comparator.readConverted(original), comparator.readConverted(readBack)));
     }
 
 

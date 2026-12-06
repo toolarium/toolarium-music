@@ -1127,6 +1127,14 @@ public final class MuseScoreReader {
      */
     private void readClef(Element element, VoiceState state, StaffData staff, MeasureFrame frame, MeasureData measureData) {
         String clefType = text(child(element, "transposingClefType"));
+        if (!clefType.isEmpty() && !staff.isPercussion() && clefType.startsWith("PERC")) {
+            String concertClef = text(child(element, "concertClefType"));
+            if (concertClef.isEmpty()) {
+                clefType = "";
+            } else {
+                clefType = concertClef;
+            }
+        }
         if (clefType.isEmpty()) {
             clefType = text(child(element, "concertClefType"));
         }
@@ -1712,6 +1720,9 @@ public final class MuseScoreReader {
             }
             if (first && clefType == null) {
                 clefType = part.getDefaultClef(staff.getStaffIndex());
+                if (clefType != null && !staff.isPercussion() && clefType.startsWith("PERC")) {
+                    clefType = null;
+                }
             }
             if (clefType != null && !clefType.equals(currentClefs.get(staff.getStaffIndex()))) {
                 clefs.add(createClef(clefType, staff.getStaffIndex(), multiStaff));

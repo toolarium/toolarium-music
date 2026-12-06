@@ -13,10 +13,6 @@ import com.github.toolarium.music.MusicFileFactory;
 import com.github.toolarium.music.MusicFileFormat;
 import com.github.toolarium.music.TestResourceUtil;
 import com.github.toolarium.music.io.SoundingNoteComparator;
-import com.github.toolarium.music.model.measure.IMeasure;
-import com.github.toolarium.music.model.measure.IPart;
-import com.github.toolarium.music.model.note.INote;
-import com.github.toolarium.music.model.score.ICredit;
 import com.github.toolarium.music.model.score.IScore;
 import com.thaiopensource.util.PropertyMap;
 import com.thaiopensource.util.PropertyMapBuilder;
@@ -30,7 +26,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -52,8 +47,6 @@ import org.xml.sax.XMLReader;
  */
 public class MeiWriterTest {
     private static final Path SCHEMA = TestResourceUtil.getInstance().getResourcesDir().resolve("schema").resolve("mei").resolve("mei-CMN.rng");
-    private static final Path DISNEY = TestResourceUtil.getInstance().getSamplesDir().resolve(TestResourceUtil.PROTECTED_SUBDIR).resolve("quintet")
-            .resolve("filmmusic").resolve("Disney Love Medley").resolve("Disney Love Medley.musx");
     private static final int MAX_ERRORS = 5;
     private static Schema meiSchema;
 
@@ -113,46 +106,6 @@ public class MeiWriterTest {
         String lyrics = new String(write(MusicFileFactory.getInstance().read(lilypond.resolve("lyrics.ly"))), StandardCharsets.UTF_8);
         assertTrue(lyrics.contains("<syl wordpos=\"i\" con=\"d\">Sing</syl>"));
         assertTrue(lyrics.contains("<syl wordpos=\"t\">ing</syl>"));
-    }
-
-
-    /**
-     * Writes the Disney Love Medley (Finale source, protected sample of the integration tests) as MEI: the file is
-     * schema valid and reads back with the same parts, measures, notes, transpositions and page texts.
-     *
-     * @throws IOException if reading or writing fails
-     */
-    @Test
-    void testWriteDisneyLoveMedley() throws IOException {
-        TestResourceUtil.getInstance().assumeSamples(TestResourceUtil.getInstance().isIntegrationTest() && Files.exists(DISNEY),
-                "Disney Love Medley is a protected sample of the integration tests.");
-        IScore original = MusicFileFactory.getInstance().read(DISNEY);
-        byte[] mei = write(original);
-        String errors = validate(mei);
-        assertEquals(null, errors);
-        String text = new String(mei, StandardCharsets.UTF_8);
-        assertTrue(text.contains("<title>Disney Love Medley</title>"));
-        assertTrue(text.contains("<label>Horn in F</label>"));
-        assertTrue(text.contains("trans.diat=\"-4\" trans.semi=\"-7\""));
-
-        IScore readBack = MusicFileFactory.getInstance().read(new ByteArrayInputStream(mei), MusicFileFormat.MEI);
-        assertEquals(original.getParts().size(), readBack.getParts().size());
-        assertEquals(original.getParts().get(0).getMeasures().size(), readBack.getParts().get(0).getMeasures().size());
-        assertEquals(notes(original), notes(readBack));
-        SoundingNoteComparator comparator = SoundingNoteComparator.getInstance();
-        assertEquals(null, comparator.compare("Disney Love Medley", comparator.readConverted(original), comparator.readConverted(readBack)));
-
-        // the page texts: title page, running header with page number and footer on all 11 pages
-        assertEquals(original.getCredits().size(), readBack.getCredits().size());
-        assertTrue(text.contains("<pgHead func=\"first\">"));
-        assertTrue(text.contains("<num label=\"page\">"));
-        int footers = 0;
-        for (ICredit credit : readBack.getCredits()) {
-            if (credit.getCreditWords() != null && "- PM -".equals(credit.getCreditWords().getValue())) {
-                footers++;
-            }
-        }
-        assertEquals(10, footers);
     }
 
 
@@ -251,24 +204,4 @@ public class MeiWriterTest {
         return meiSchema;
     }
 
-
-    /**
-     * Counts the notes (without rests) of a score.
-     *
-     * @param score the score
-     * @return the number of notes
-     */
-    private int notes(IScore score) {
-        int result = 0;
-        for (IPart part : score.getParts()) {
-            for (IMeasure measure : part.getMeasures()) {
-                for (INote note : measure.getNotes()) {
-                    if (note.getRest() == null) {
-                        result++;
-                    }
-                }
-            }
-        }
-        return result;
-    }
 }

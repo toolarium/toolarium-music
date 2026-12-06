@@ -183,6 +183,10 @@ public final class MeiScoreWriter {
             attributes.add("meter.unit");
             attributes.add(String.valueOf(first.getMeterUnit()));
         }
+        if (plan.getPulsesPerQuarterNote() > 0) {
+            attributes.add("ppq");
+            attributes.add(String.valueOf(plan.getPulsesPerQuarterNote()));
+        }
         attributes.addAll(MeiPageTextWriter.getInstance().pageAttributes(score));
         out.open(SCORE_DEF, attributes.toArray(new String[0]));
         MeiPageTextWriter.getInstance().write(out, score);
@@ -373,7 +377,7 @@ public final class MeiScoreWriter {
         out.open("measure", attributes.toArray(new String[0]));
         for (MeiWriterStaff staff : plan.getStaves()) {
             out.open("staff", "n", String.valueOf(staff.getNumber()));
-            MeiLayerWriter.getInstance().writeLayers(out, measure.getStaves().get(staff.getNumber()), measure.getClefsAtEnd().get(staff.getNumber()));
+            MeiLayerWriter.getInstance().writeLayers(out, measure.getStaves().get(staff.getNumber()), measure.getClefsAtEnd().get(staff.getNumber()), measure.isImplicit(), plan.getPulsesPerQuarterNote());
             out.close();
         }
         for (MeiWriterControl control : measure.getControls()) {

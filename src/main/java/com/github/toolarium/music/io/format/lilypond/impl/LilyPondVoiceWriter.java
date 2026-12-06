@@ -13,7 +13,6 @@ import com.github.toolarium.music.io.format.lilypond.impl.dto.LilyPondWriterMeas
 import com.github.toolarium.music.io.format.lilypond.impl.dto.LilyPondWriterPlan;
 import com.github.toolarium.music.io.format.lilypond.impl.dto.LilyPondWriterStaff;
 import com.github.toolarium.music.model.notation.ISlur;
-import com.github.toolarium.music.model.notation.ITied;
 import com.github.toolarium.music.model.notation.ITuplet;
 import com.github.toolarium.music.model.note.IBeam;
 import com.github.toolarium.music.model.note.ILyric;
@@ -24,7 +23,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.TreeMap;
 
 
@@ -532,27 +530,15 @@ public class LilyPondVoiceWriter {
 
 
     /**
-     * Checks whether a note is tied to the next note of the voice: a tie to another pitch (or to nothing) is left
-     * out, LilyPond only ties notes of the same pitch.
+     * Checks whether a note is tied to the next note: writes a tie whenever the note is marked as tied, including
+     * cross-voice ties where the continuation is in a different voice. The LilyPond reader handles unmatched
+     * trailing ties by keeping the tieStart flag, which lets the sounding-note comparator merge across voices.
      *
      * @param note the note
      * @return true if the note is tied
      */
     private boolean tied(INote note) {
-        if (!tieStart(note)) {
-            return false;
-        }
-        if (nextEvent == null || nextEvent.isRest() || note.getPitch() == null) {
-            return nextEvent != null && !nextEvent.isRest();
-        }
-        for (INote next : nextEvent.getNotes()) {
-            if (next.getPitch() != null && note.getPitch().getStep().equals(next.getPitch().getStep())
-                    && Objects.equals(note.getPitch().getOctave(), next.getPitch().getOctave())
-                    && alter(note) == alter(next)) {
-                return true;
-            }
-        }
-        return false;
+        return tieStart(note);
     }
 
 
@@ -609,13 +595,6 @@ public class LilyPondVoiceWriter {
         if (note.getTies() != null) {
             for (ITie tie : note.getTies()) {
                 if (START.equals(tie.getType())) {
-                    return true;
-                }
-            }
-        }
-        if (note.getNotations() != null && note.getNotations().getTieds() != null) {
-            for (ITied tied : note.getNotations().getTieds()) {
-                if (START.equals(tied.getType())) {
                     return true;
                 }
             }

@@ -10,7 +10,6 @@ import com.github.toolarium.music.io.dto.Fraction;
 import com.github.toolarium.music.io.dto.TypeAndDots;
 import com.github.toolarium.music.io.format.mei.impl.dto.MeiWriterEvent;
 import com.github.toolarium.music.model.measure.IClef;
-import com.github.toolarium.music.model.notation.ITied;
 import com.github.toolarium.music.model.notation.ITuplet;
 import com.github.toolarium.music.model.note.IBeam;
 import com.github.toolarium.music.model.note.ILyric;
@@ -77,8 +76,11 @@ public final class MeiLayerWriter {
      * @param out the output
      * @param voices the events by voice (may be null for an empty staff)
      * @param clefsAtEnd the clef changes at the end of the measure (may be null)
+     * @param incomplete true when the measure is incomplete (metcon=false pickup bar)
+     * @param pulsesPerQuarterNote the pulses per quarter note used to encode gestural duration via {@code dur.ppq} for
+     *                             notes whose sounding length cannot be expressed as a standard notation type
      */
-    void writeLayers(MeiXmlOutput out, Map<Integer, List<MeiWriterEvent>> voices, List<IClef> clefsAtEnd) {
+    void writeLayers(MeiXmlOutput out, Map<Integer, List<MeiWriterEvent>> voices, List<IClef> clefsAtEnd, boolean incomplete, int pulsesPerQuarterNote) {
         if (voices == null || voices.isEmpty()) {
             out.open(LAYER, "n", "1");
             writeClefs(out, clefsAtEnd);
@@ -90,7 +92,7 @@ public final class MeiLayerWriter {
             out.open(LAYER, "n", String.valueOf(layer));
             List<MeiWriterEvent> filled = fillGaps(events);
             List<int[]> ranges = ranges(filled);
-            writeRange(out, filled, 0, filled.size() - 1, ranges, new boolean[ranges.size()], false);
+            writeRange(out, filled, 0, filled.size() - 1, ranges, new boolean[ranges.size()], false, incomplete, pulsesPerQuarterNote);
             if (layer == 1) {
                 writeClefs(out, clefsAtEnd);
             }
@@ -274,8 +276,10 @@ public final class MeiLayerWriter {
      * @param ranges the tuplet and beam ranges
      * @param used the ranges that are written already
      * @param inTuplet true inside a tuplet element
+     * @param incomplete true when the measure is incomplete (metcon=false pickup bar)
+     * @param pulsesPerQuarterNote the pulses per quarter note for gestural duration encoding
      */
-    private void writeRange(MeiXmlOutput out, List<MeiWriterEvent> events, int from, int to, List<int[]> ranges, boolean[] used, boolean inTuplet) {
+    private void writeRange(MeiXmlOutput out, List<MeiWriterEvent> events, int from, int to, List<int[]> ranges, boolean[] used, boolean inTuplet, boolean incomplete, int pulsesPerQuarterNote) {
         int i = from;
         while (i <= to) {
             int found = -1;
@@ -286,7 +290,7 @@ public final class MeiLayerWriter {
                 }
             }
             if (found < 0) {
-                writeEvent(out, events.get(i), inTuplet);
+                writeEvent(out, events.get(i), inTuplet, incomplete, pulsesPerQuarterNote);
                 i++;
                 continue;
             }
@@ -294,10 +298,10 @@ public final class MeiLayerWriter {
             int[] range = ranges.get(found);
             if (range[2] == TUPLET) {
                 out.open("tuplet", tupletAttributes(events.get(range[0]).getFirst()));
-                writeRange(out, events, range[0], range[1], ranges, used, true);
+                writeRange(out, events, range[0], range[1], ranges, used, true, incomplete, pulsesPerQuarterNote);
             } else {
                 out.open("beam");
-                writeRange(out, events, range[0], range[1], ranges, used, inTuplet);
+                writeRange(out, events, range[0], range[1], ranges, used, inTuplet, incomplete, pulsesPerQuarterNote);
             }
             out.close();
             i = range[1] + 1;
@@ -347,38 +351,54 @@ public final class MeiLayerWriter {
      * @param out the output
      * @param event the event
      * @param inTuplet true inside a tuplet element
+     * @param incomplete true when the measure is incomplete (metcon=false pickup bar)
+     * @param pulsesPerQuarterNote the pulses per quarter note for gestural duration encoding
      */
-    private void writeEvent(MeiXmlOutput out, MeiWriterEvent event, boolean inTuplet) {
+    private void writeEvent(MeiXmlOutput out, MeiWriterEvent event, boolean inTuplet, boolean incomplete, int pulsesPerQuarterNote) {
         writeClefs(out, event.getClefsBefore());
         if (event.getSpaceValue() != null) {
-            out.empty("space", durationAttributes(event.getSpaceValue().getType(), event.getSpaceValue().getDots(), event.getLength()));
+            out.empty("space", durationAttributes(event.getSpaceValue().getType(), event.getSpaceValue().getDots(), event.getLength(), 0));
             return;
         }
         INote first = event.getFirst();
         if (first.getRest() != null) {
-            writeRest(out, event, first, inTuplet);
+            writeRest(out, event, first, inTuplet, incomplete, pulsesPerQuarterNote);
         } else if (event.getNotes().size() == 1) {
-            writeNote(out, event, first, inTuplet);
+            writeNote(out, event, first, inTuplet, pulsesPerQuarterNote);
         } else {
-            writeChord(out, event, inTuplet);
+            writeChord(out, event, inTuplet, pulsesPerQuarterNote);
         }
     }
 
 
     /**
      * Writes a rest: a measure rest, a rest, or a space if the rest is invisible.
+     * In a complete measure a whole-measure rest is written as {@code <mRest/>} (no explicit duration, the
+     * reader infers the full measure length from the time signature). In an incomplete (pickup) measure the rest
+     * may cover only part of the nominal measure; {@code <mRest/>} would force the reader to assume the full
+     * nominal length, so a regular {@code <rest>} with an explicit duration attribute is used instead.
      *
      * @param out the output
      * @param event the event
      * @param rest the rest
      * @param inTuplet true inside a tuplet element
+     * @param incomplete true when the measure is incomplete (metcon=false pickup bar)
+     * @param pulsesPerQuarterNote the pulses per quarter note for gestural duration encoding
      */
-    private void writeRest(MeiXmlOutput out, MeiWriterEvent event, INote rest, boolean inTuplet) {
+    private void writeRest(MeiXmlOutput out, MeiWriterEvent event, INote rest, boolean inTuplet, boolean incomplete, int pulsesPerQuarterNote) {
         boolean invisible = NO.equals(rest.getPrintObject());
         // a whole rest that does not last a whole note is a measure rest (for example in 3/4)
         boolean measureRest = "yes".equals(rest.getRest().getMeasure())
                 || "whole".equals(rest.getType()) && event.getStart().isZero() && !event.getLength().equals(Fraction.of(1, 1));
-        if (measureRest) {
+        // In an incomplete (pickup) measure a measure-rest may cover only part of the nominal measure.
+        // <mRest/> carries no explicit duration; the reader infers the full nominal measure length from
+        // the time signature, which would shift all subsequent notes.  Write as a regular rest with an
+        // explicit duration only when the duration maps to a standard note value; non-standard durations
+        // (e.g., 5 QN in a 3/4 piece) must keep <mRest/> so the global endsQN computation in the
+        // comparator can recover the correct measure length.
+        boolean writeAsRegularRest = incomplete && measureRest
+                && NoteValueConverter.getInstance().fromFraction(event.getLength()) != null;
+        if (measureRest && !writeAsRegularRest) {
             List<String> attributes = new ArrayList<>();
             add(attributes, "xml:id", event.getId());
             add(attributes, "fermata", MeiNotationConverter.getInstance().fermata(rest.getNotations()));
@@ -392,7 +412,7 @@ public final class MeiLayerWriter {
         }
         List<String> attributes = new ArrayList<>();
         add(attributes, "xml:id", event.getId());
-        attributes.addAll(Arrays.asList(durationAttributes(rest, event, inTuplet)));
+        attributes.addAll(Arrays.asList(durationAttributes(rest, event, inTuplet, pulsesPerQuarterNote)));
         if (invisible) {
             out.empty("space", attributes.toArray(new String[0]));
             return;
@@ -410,12 +430,13 @@ public final class MeiLayerWriter {
      * @param event the event
      * @param note the note
      * @param inTuplet true inside a tuplet element
+     * @param pulsesPerQuarterNote the pulses per quarter note for gestural duration encoding
      */
-    private void writeNote(MeiXmlOutput out, MeiWriterEvent event, INote note, boolean inTuplet) {
+    private void writeNote(MeiXmlOutput out, MeiWriterEvent event, INote note, boolean inTuplet, int pulsesPerQuarterNote) {
         List<String> attributes = new ArrayList<>();
         add(attributes, "xml:id", event.getId());
         pitchAttributes(attributes, note);
-        attributes.addAll(Arrays.asList(durationAttributes(note, event, inTuplet)));
+        attributes.addAll(Arrays.asList(durationAttributes(note, event, inTuplet, pulsesPerQuarterNote)));
         eventAttributes(attributes, note);
         add(attributes, "tie", tie(note));
         add(attributes, "head.shape", MeiNotationConverter.getInstance().headShape(note.getNotehead()));
@@ -439,12 +460,13 @@ public final class MeiLayerWriter {
      * @param out the output
      * @param event the event
      * @param inTuplet true inside a tuplet element
+     * @param pulsesPerQuarterNote the pulses per quarter note for gestural duration encoding
      */
-    private void writeChord(MeiXmlOutput out, MeiWriterEvent event, boolean inTuplet) {
+    private void writeChord(MeiXmlOutput out, MeiWriterEvent event, boolean inTuplet, int pulsesPerQuarterNote) {
         INote first = event.getFirst();
         List<String> attributes = new ArrayList<>();
         add(attributes, "xml:id", event.getId());
-        attributes.addAll(Arrays.asList(durationAttributes(first, event, inTuplet)));
+        attributes.addAll(Arrays.asList(durationAttributes(first, event, inTuplet, pulsesPerQuarterNote)));
         eventAttributes(attributes, first);
         out.open("chord", attributes.toArray(new String[0]));
         boolean lyricsWritten = false;
@@ -531,14 +553,16 @@ public final class MeiLayerWriter {
 
 
     /**
-     * Gets the duration attributes of a note or rest: duration and dots.
+     * Gets the duration attributes of a note or rest: duration and dots. When the sounding length
+     * cannot be expressed as a standard notation type, also adds a {@code dur.ppq} attribute.
      *
      * @param note the (first) note
      * @param event the event
      * @param inTuplet true inside a tuplet element
+     * @param pulsesPerQuarterNote the global pulses-per-quarter-note value for gestural duration encoding
      * @return the attribute names and values
      */
-    private String[] durationAttributes(INote note, MeiWriterEvent event, boolean inTuplet) {
+    private String[] durationAttributes(INote note, MeiWriterEvent event, boolean inTuplet, int pulsesPerQuarterNote) {
         int dots = 0;
         if (note.getDots() != null) {
             dots = note.getDots().size();
@@ -554,19 +578,23 @@ public final class MeiLayerWriter {
             // the note value does not match the length (for example a note of a tremolo): the length wins
             type = null;
         }
-        return durationAttributes(type, dots, nominal);
+        return durationAttributes(type, dots, nominal, pulsesPerQuarterNote);
     }
 
 
     /**
      * Gets the duration and dots attributes from a note type, or from the length if the type is unknown.
+     * When the length cannot be expressed as a standard notation type and {@code pulsesPerQuarterNote} is
+     * positive, the array also contains a {@code dur.ppq} attribute with the sounding duration in pulses.
      *
      * @param type the MusicXML note type, or null
      * @param dots the dots
      * @param length the nominal length in whole notes
+     * @param pulsesPerQuarterNote the global pulses-per-quarter-note written on the MEI scoreDef,
+     *                             used to encode {@code dur.ppq}; zero means no gestural duration is written
      * @return the attribute names and values
      */
-    private String[] durationAttributes(String type, int dots, Fraction length) {
+    private String[] durationAttributes(String type, int dots, Fraction length, int pulsesPerQuarterNote) {
         String dur = MeiNotationConverter.getInstance().duration(type);
         int dotCount = dots;
         if (dur == null) {
@@ -579,6 +607,12 @@ public final class MeiLayerWriter {
         if (dur == null) {
             dur = "4";
             dotCount = 0;
+            if (pulsesPerQuarterNote > 0) {
+                long gesturalDuration = length.toDivisions(pulsesPerQuarterNote);
+                if (gesturalDuration > 0) {
+                    return new String[] {DUR, dur, "dur.ppq", String.valueOf(gesturalDuration)};
+                }
+            }
         }
         if (dotCount > 0) {
             return new String[] {DUR, dur, DOTS, String.valueOf(dotCount)};
@@ -659,12 +693,7 @@ public final class MeiLayerWriter {
                 stop = stop || STOP.equals(tie.getType());
             }
         }
-        if (!start && !stop && note.getNotations() != null && note.getNotations().getTieds() != null) {
-            for (ITied tied : note.getNotations().getTieds()) {
-                start = start || START.equals(tied.getType());
-                stop = stop || STOP.equals(tied.getType());
-            }
-        }
+
         if (start && stop) {
             return "m";
         }

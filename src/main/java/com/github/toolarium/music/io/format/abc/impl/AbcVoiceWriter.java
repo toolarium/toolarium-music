@@ -15,7 +15,6 @@ import com.github.toolarium.music.io.format.abc.impl.dto.AbcWriterMeasure;
 import com.github.toolarium.music.io.format.abc.impl.dto.AbcWriterPlan;
 import com.github.toolarium.music.io.format.abc.impl.dto.AbcWriterStaff;
 import com.github.toolarium.music.model.notation.ISlur;
-import com.github.toolarium.music.model.notation.ITied;
 import com.github.toolarium.music.model.notation.ITuplet;
 import com.github.toolarium.music.model.note.IBeam;
 import com.github.toolarium.music.model.note.ILyric;
@@ -683,13 +682,6 @@ public class AbcVoiceWriter {
         if (note.getTies() != null) {
             for (ITie tie : note.getTies()) {
                 if (START.equals(tie.getType())) {
-                    return true;
-                }
-            }
-        }
-        if (note.getNotations() != null && note.getNotations().getTieds() != null) {
-            for (ITied tied : note.getNotations().getTieds()) {
-                if (START.equals(tied.getType())) {
                     return true;
                 }
             }

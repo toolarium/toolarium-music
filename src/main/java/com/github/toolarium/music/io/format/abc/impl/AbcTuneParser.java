@@ -1014,7 +1014,8 @@ final class AbcTuneParser {
         for (NoteData note : notes) {
             NoteData origin = null;
             for (NoteData candidate : origins) {
-                if (candidate.getStep().equals(note.getStep()) && candidate.getOctave() == note.getOctave()) {
+                if (candidate.getStep().equals(note.getStep()) && candidate.getOctave() == note.getOctave()
+                        && candidate.getAlter() == note.getAlter()) {
                     origin = candidate;
                     break;
                 }
@@ -1022,11 +1023,7 @@ final class AbcTuneParser {
             if (origin != null) {
                 removeIdentical(origins, origin);
                 note.setTieStop(true);
-                note.setAlter(origin.getAlter());
             }
-        }
-        for (NoteData unmatched : origins) {
-            unmatched.setTieStart(false);
         }
         for (NoteData note : notes) {
             if (tieAll || containsIdentical(ties, note)) {
@@ -1526,9 +1523,6 @@ final class AbcTuneParser {
                 if (measureEmpty(voice) && voice.getMeasures().size() > 1 && voice.getMeasure().getDirections().isEmpty()) {
                     voice.getMeasures().remove(voice.getMeasures().size() - 1);
                 }
-            }
-            for (NoteData origin : voice.getPendingTies()) {
-                origin.setTieStart(false);
             }
         }
 
